@@ -741,6 +741,7 @@ html[data-theme="light"] #code{color:#232c27}
      <button class="icon-btn" onclick="goHome()" aria-label="رجوع"><span data-i="back"></span></button>
      <div class="ed-title"><h2 id="editorTitle">محرر HTML</h2><span class="chip" id="edChip">جديد</span></div>
      <div class="ed-actions">
+      <button class="btn sm" onclick="openAI()">🤖<span class="hide-s">المساعد</span></button>
       <button class="btn sm" onclick="openLesson()"><span data-i="sparkle"></span><span class="hide-s">شرح</span></button>
       <button class="btn sm danger hide" id="edDel" onclick="deleteProject(currentId)"><span data-i="trash"></span><span class="hide-s">حذف</span></button>
       <button class="btn sm" onclick="runProject()"><span data-i="expand"></span><span class="hide-s">ملء الشاشة</span></button>
@@ -789,6 +790,18 @@ html[data-theme="light"] #code{color:#232c27}
   <div class="inp"><span data-i="search"></span><input id="cmdIn" placeholder="ابحث عن مشروع أو أمر..." autocomplete="off" oninput="cmdSel=0;renderCmd()"></div>
   <div class="cmd-list" id="cmdList"></div>
   <div class="cmd-foot"><span><kbd>↑↓</kbd> تنقّل</span><span><kbd>Enter</kbd> تنفيذ</span><span><kbd>Esc</kbd> إغلاق</span></div>
+ </div>
+</div>
+
+<!-- المساعد الذكي -->
+<div class="overlay" id="aiOv" style="align-items:flex-end;justify-content:center;z-index:360" onclick="if(event.target===this)closeAI()">
+ <div class="sheet-box" style="display:flex;flex-direction:column;height:80vh">
+  <div class="ls-top"><h3>🤖 مساعد الأكواد</h3><button class="icon-btn sm" onclick="closeAI()" aria-label="إغلاق"><span data-i="x"></span></button></div>
+  <div id="aiLog" style="flex:1;overflow:auto;display:flex;flex-direction:column;gap:8px;padding:6px 0"></div>
+  <form onsubmit="event.preventDefault();askAI()" style="display:flex;gap:8px">
+   <div class="inp" style="flex:1"><input id="aiIn" placeholder="اسأل عن الكود..." autocomplete="off" maxlength="2000"></div>
+   <button class="btn primary" id="aiSend" type="submit">إرسال</button>
+  </form>
  </div>
 </div>
 
@@ -1841,7 +1854,7 @@ function bundle(){
 }
 /* ============ تشغيل اللغات ============ */
 const CDN="https://cdn.jsdelivr.net/npm/";
-const LANGS={py:"Python",lua:"Lua",sql:"SQL",ts:"TypeScript",js:"JavaScript"};
+const LANGS={py:"Python",lua:"Lua",sql:"SQL",ts:"TypeScript",js:"JavaScript",c:"C",cpp:"C++",java:"Java",cs:"C#",php:"PHP",go:"Go",rs:"Rust",rb:"Ruby",swift:"Swift",sh:"Bash script"};
 let entry=MAIN;
 const ext=n=>n.split(".").pop().toLowerCase();
 function linked(n){return new RegExp("src\\s*=\\s*[\"'](\\./)?"+n.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"[\"']","i").test(files[MAIN]||"")}
@@ -1889,6 +1902,28 @@ async function RUNNER(lang,name,all,CDN){
    res.forEach(r=>{const t=document.createElement("table");[r.columns,...r.values].forEach((row,i)=>{const tr=t.insertRow();row.forEach(v=>{const c=document.createElement(i?"td":"th");c.textContent=v===null?"NULL":v;tr.append(c)})});out.append(t)});
    if(!res.length)print("تم التنفيذ ✓");
   }
+  else{
+   /* لغات تُنفَّذ على خادم Wandbox */
+   const names={c:"C",cpp:"C++",java:"Java",cs:"C#",php:"PHP",go:"Go",rs:"Rust",rb:"Ruby",swift:"Swift",sh:"Bash script"};
+   const API="https://wandbox.org/api/";
+   const list=await (await fetch(API+"list.json")).json();
+   const same=list.filter(c=>c.language===names[lang]);
+   const comp=same.find(c=>!/head/.test(c.name))||same[0];
+   if(!comp)throw new Error("هذه اللغة غير متوفرة حالياً على الخادم");
+   const fix=(n,t)=>/\.java$/.test(n)?t.replace(/\bpublic\s+(?=(final\s+)?(class|interface|enum|record)\b)/g,""):t;
+   const same_ext=Object.keys(all).filter(n=>n!==name&&(n.split(".").pop()===lang||(lang==="c"||lang==="cpp")&&/\.(h|hpp)$/.test(n)));
+   const body={compiler:comp.name,code:fix(name,code),codes:same_ext.map(n=>({file:n,code:fix(n,all[n])}))};
+   if(lang==="c"||lang==="cpp")body["compiler-option-raw"]=same_ext.filter(n=>n.endsWith("."+lang)).join("\n");
+   if(/scanf|cin\b|Scanner|input|readline|ReadLine|STDIN|read_line|Scan|\bread\b|gets/.test(code))body.stdin=prompt("مدخلات البرنامج (stdin)")||"";
+   const res=await fetch(API+"compile.json",{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify(body)});
+   if(!res.ok)throw new Error("الخادم رفض الطلب ("+res.status+")");
+   const r=await res.json();
+   if(r.compiler_error)print(r.compiler_error,r.status==="0"?"":"err");
+   if(r.program_output)print(r.program_output);
+   if(r.program_error)print(r.program_error,"err");
+   if(r.signal)print(r.signal,"err");
+   if(r.status&&r.status!=="0")throw new Error("exit "+r.status);
+  }
   st.textContent="✓ انتهى";
  }catch(e){print(String(e&&e.message||e),"err");st.textContent="✗ خطأ"}
 }
@@ -1913,12 +1948,12 @@ function showFile(n){
 function markDirty(){dirty=true;setChip();if(innerWidth>=900)updateLive()}
 async function askFile(title,val){
  const n=await askName(title,val);if(!n)return null;
- if(!/^[\w\u0600-\u06FF\- ]+\.(html|css|js|json|txt|py|lua|sql|ts)$/i.test(n)){toast("اكتب اسماً مثل main.py أو style.css","error");return null}
+ if(!/^[\w\u0600-\u06FF\- ]+\.(html|css|js|json|txt|py|lua|sql|ts|c|cpp|h|hpp|java|cs|php|go|rs|rb|swift|sh)$/i.test(n)){toast("اكتب اسماً مثل main.py أو style.css","error");return null}
  if(n!==val&&Object.keys(files).some(k=>k.toLowerCase()===n.toLowerCase())){toast("يوجد ملف بهذا الاسم.","error");return null}
  return n;
 }
 async function addFile(){
- const n=await askFile("ملف جديد (main.py, app.lua, data.sql, app.ts)","");if(!n)return;
+ const n=await askFile("ملف جديد (main.py, main.cpp, Main.java, index.php)","");if(!n)return;
  files[n]="";showFile(n);markDirty();CODE.focus();
  if(/\.css$/i.test(n))toast('اربطه داخل index.html: <link rel="stylesheet" href="'+n+'">');
  else if(/\.js$/i.test(n))toast('اربطه داخل index.html: <script src="'+n+'"><\/script>');
@@ -2502,6 +2537,48 @@ function useTpl(id){tplSel=id;closeLesson();newProject()}
 /* روابط # داخل المشاريع: تتحرك داخل الصفحة بدل ما تفتح التطبيق من جديد */
 const FRAME_FIX='<script>document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a[href^=\\"#\\"]");if(!a)return;e.preventDefault();var id=a.getAttribute("href").slice(1),t=id&&document.getElementById(id);if(t)t.scrollIntoView({behavior:"smooth"});else window.scrollTo({top:0,behavior:"smooth"})});<\/script>';
 const safeHtml=h=>(h||"")+FRAME_FIX;
+
+/* ============ مساعد الأكواد (Firebase AI Logic) ============ */
+const RECAPTCHA_SITE_KEY="6LfB3E8uAAAAAKWpONKTck78JwiiyTHtNolO8apd";
+const AI_MODEL="gemini-3.8-flash";
+/* مشروع Planning With AI: للمساعد فقط */
+const aiConfig={
+ apiKey:"AIzaSyBZsbFC9El6BlikaM3DBsDKIaOpZ9cgsXk",
+ authDomain:"planning-with-ai-7d636.firebaseapp.com",
+ projectId:"planning-with-ai-7d636",
+ storageBucket:"planning-with-ai-7d636.firebasestorage.app",
+ messagingSenderId:"679372792929",
+ appId:"1:679372792929:web:b4c3a5e7e05f347ea07620"
+};
+let aiChat=null,aiLoading=null;
+function loadAI(){
+ return aiLoading||(aiLoading=(async()=>{
+  const base="https://www.gstatic.com/firebasejs/13.5.1/firebase-";
+  const [a,c,m]=await Promise.all([import(base+"app.js"),import(base+"app-check.js"),import(base+"ai.js")]);
+  const app=a.initializeApp(aiConfig,"ai");
+  c.initializeAppCheck(app,{provider:new c.ReCaptchaEnterpriseProvider(RECAPTCHA_SITE_KEY),isTokenAutoRefreshEnabled:true});
+  const ai=m.getAI(app,{backend:new m.GoogleAIBackend(),useLimitedUseAppCheckTokens:true});
+  return m.getGenerativeModel(ai,{model:AI_MODEL,systemInstruction:"أنت مساعد برمجي داخل تطبيق Flare Code. أجب بالعربية باختصار، وضع الأكواد كاملة وواضحة."});
+ })().catch(e=>{aiLoading=null;throw e}));
+}
+function aiMsg(text,mine){
+ const d=document.createElement("div");d.textContent=text;
+ d.style.cssText="white-space:pre-wrap;word-break:break-word;unicode-bidi:plaintext;padding:10px 12px;border-radius:14px;max-width:92%;background:"+(mine?"var(--panel2);align-self:flex-start":"var(--card);border:1px solid var(--line);align-self:flex-end");
+ if(!mine){d.title="اضغط مطولاً للنسخ";d.oncontextmenu=e=>{e.preventDefault();copyText(d.textContent,"تم النسخ")}}
+ $("aiLog").append(d);d.scrollIntoView({block:"end"});return d;
+}
+function openAI(){$("aiOv").classList.add("open");if(!$("aiLog").children.length)aiMsg("هلا! أشوف الملف المفتوح عندك. اسألني عنه.")}
+function closeAI(){$("aiOv").classList.remove("open")}
+async function askAI(){
+ const q=$("aiIn").value.trim();if(!q||$("aiSend").disabled)return;
+ $("aiIn").value="";$("aiSend").disabled=true;aiMsg(q,true);const out=aiMsg("...");
+ try{
+  const model=await loadAI();aiChat=aiChat||model.startChat();
+  const r=await aiChat.sendMessage("الملف المفتوح "+curFile+":\n"+CODE.value.slice(0,20000)+"\n\nسؤالي: "+q);
+  out.textContent=r.response.text();
+ }catch(e){console.error(e);out.textContent="تعذر الرد: "+(e&&e.message||e)}
+ $("aiSend").disabled=false;out.scrollIntoView({block:"end"});
+}
 
 /* ============ لوحة الأوامر (Ctrl+K) ============ */
 let cmdSel=0,cmdRows=[];
