@@ -249,6 +249,9 @@ html[data-theme="light"] #code{color:#232c27}
 #edPreview{flex:1;width:100%;border:0;background:#fff;min-height:0}
 .ed-wrap[data-mode="code"] .ed-prev{display:none}
 .ed-wrap[data-mode="preview"] .ed-code{display:none}
+.files{display:flex;gap:6px;padding:7px 8px;overflow-x:auto;direction:ltr;background:var(--panel2);border-bottom:1px solid var(--line)}
+.files button{flex:0 0 auto;padding:6px 12px;border-radius:9px;border:1px solid var(--line2);background:var(--panel);font:600 12px var(--mono);color:var(--muted)}
+.files button.on{color:var(--on-accent);background:var(--accent);border-color:transparent}
 .status{font-size:12px;color:var(--faint);margin-top:8px;min-height:18px}
 @media(min-width:900px){
  .ed-wrap{grid-template-columns:1fr 1fr;height:calc(100dvh - 190px)}
@@ -751,7 +754,8 @@ html[data-theme="light"] #code{color:#232c27}
     </div>
     <div class="ed-wrap" id="edWrap" data-mode="code">
      <div class="ed-panel ed-code">
-      <div class="panel-bar"><span data-i="code"></span>index.html<span class="spacer"></span><span id="edPos">سطر 1، عمود 1</span></div>
+      <div class="panel-bar"><span data-i="code"></span><span id="edFile">index.html</span><span class="spacer"></span><button class="icon-btn sm" type="button" id="fRen" onclick="renameFile()" aria-label="تسمية الملف"><span data-i="edit"></span></button><button class="icon-btn sm" type="button" id="fDel" onclick="removeFile()" aria-label="حذف الملف"><span data-i="trash"></span></button><span id="edPos">سطر 1، عمود 1</span></div>
+      <div class="files" id="files"></div>
       <div class="code-box"><div class="gutter" id="gutter"><div id="gutIn">1</div></div><textarea id="code" dir="ltr" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" placeholder="اكتب كود HTML الكامل هنا..."></textarea></div>
       <div class="quick" id="quick" onpointerdown="event.preventDefault()"></div>
      </div>
@@ -1821,7 +1825,114 @@ function updateEdInfo(){
  $("edPos").textContent="سطر "+ln+"، عمود "+col;
  $("editorStatus").textContent=v.split("\n").length+" سطر · "+new Blob([v]).size+" بايت";
 }
-function updateLive(){$("edPreview").srcdoc=safeHtml(CODE.value)}
+function updateLive(){$("edPreview").srcdoc=safeHtml(output())}
+
+/* ============ ملفات المشروع ============ */
+const MAIN="index.html",has=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+let files={},curFile=MAIN;
+function bundle(){
+ return (files[MAIN]||"").replace(/<(link|script)\b[^>]*>/gi,(tag,el)=>
+  tag.replace(el.toLowerCase()==="link"?/(\shref\s*=\s*)(["'])(.*?)\2/i:/(\ssrc\s*=\s*)(["'])(.*?)\2/i,(m,a,q,path)=>{
+   const n=path.replace(/^\.\//,"");
+   if(n===MAIN||!has(files,n))return m;
+   const type=/\.css$/i.test(n)?"text/css":"text/javascript";
+   return a+q+"data:"+type+";charset=utf-8,"+encodeURIComponent(files[n]).replace(/'/g,"%27")+q;
+  }));
+}
+/* ============ تشغيل اللغات ============ */
+const CDN="https://cdn.jsdelivr.net/npm/";
+const LANGS={py:"Python",lua:"Lua",sql:"SQL",ts:"TypeScript",js:"JavaScript"};
+let entry=MAIN;
+const ext=n=>n.split(".").pop().toLowerCase();
+function linked(n){return new RegExp("src\\s*=\\s*[\"'](\\./)?"+n.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"[\"']","i").test(files[MAIN]||"")}
+function target(){
+ const e=ext(curFile);
+ if(has(LANGS,e)&&!(e==="js"&&linked(curFile)))entry=curFile;
+ else if(e==="html")entry=MAIN;
+ return has(files,entry)?entry:MAIN;
+}
+function output(){const t=target();return t===MAIN?bundle():runner(t)}
+/* هذه الدالة تُنسخ داخل صفحة التشغيل وتعمل هناك */
+async function RUNNER(lang,name,all,CDN){
+ const out=document.getElementById("out"),st=document.getElementById("st");
+ const print=(t,c)=>{const d=document.createElement("div");d.textContent=t;if(c)d.className=c;out.append(d)};
+ const load=u=>new Promise((ok,no)=>{const s=document.createElement("script");s.src=CDN+u;s.onload=ok;s.onerror=()=>no(new Error("تعذر تحميل اللغة، تأكد من الإنترنت"));document.head.append(s)});
+ const show=a=>a.map(v=>typeof v==="object"&&v?JSON.stringify(v):String(v)).join(" ");
+ console.log=console.info=console.warn=(...a)=>print(show(a));
+ console.error=(...a)=>print(show(a),"err");
+ addEventListener("error",e=>print(e.message,"err"));
+ addEventListener("unhandledrejection",e=>print(String(e.reason),"err"));
+ const code=all[name];
+ try{
+  if(lang==="js"){const s=document.createElement("script");s.textContent=code;document.body.append(s)}
+  else if(lang==="ts"){
+   await load("typescript@5.9.3/lib/typescript.js");
+   const s=document.createElement("script");s.textContent=ts.transpile(code,{target:ts.ScriptTarget.ES2020});document.body.append(s);
+  }else if(lang==="py"){
+   await load("pyodide@314.0.8/pyodide.js");
+   const py=await loadPyodide({indexURL:CDN+"pyodide@314.0.8/"});
+   py.setStdout({batched:t=>print(t)});py.setStderr({batched:t=>print(t,"err")});
+   py.setStdin({stdin:()=>prompt("input()")});
+   for(const n in all)py.FS.writeFile(n,all[n]);
+   await py.loadPackagesFromImports(code);
+   await py.runPythonAsync("import sys\nsys.path.insert(0,'.')");
+   await py.runPythonAsync(code);
+  }else if(lang==="lua"){
+   window.print=()=>{};
+   const log=console.log;console.log=(...a)=>log(...a);
+   await load("fengari-web@0.1.4/dist/fengari-web.js");
+   fengari.load('local js=require "js"\nfunction print(...) local t={} for i=1,select("#",...) do t[#t+1]=tostring((select(i,...))) end js.global.console:log(table.concat(t,"  ")) end\n'+code)();
+  }else if(lang==="sql"){
+   await load("sql.js@1.17.0/dist/sql-wasm.js");
+   const SQL=await initSqlJs({locateFile:f=>CDN+"sql.js@1.17.0/dist/"+f});
+   const res=new SQL.Database().exec(code);
+   res.forEach(r=>{const t=document.createElement("table");[r.columns,...r.values].forEach((row,i)=>{const tr=t.insertRow();row.forEach(v=>{const c=document.createElement(i?"td":"th");c.textContent=v===null?"NULL":v;tr.append(c)})});out.append(t)});
+   if(!res.length)print("تم التنفيذ ✓");
+  }
+  st.textContent="✓ انتهى";
+ }catch(e){print(String(e&&e.message||e),"err");st.textContent="✗ خطأ"}
+}
+function runner(n){
+ const arg=v=>JSON.stringify(v).replace(/</g,"\\u003c");
+ return '<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;padding:14px;background:#0f1512;color:#d9f7e3;font:14px/1.7 monospace;direction:ltr}#st{color:#7b8a81;margin-bottom:8px}#out{white-space:pre-wrap;word-break:break-word}.err{color:#ff718c}table{border-collapse:collapse;margin:8px 0}td,th{border:1px solid #33463b;padding:4px 10px}</style></head><body><div id="st">'+LANGS[ext(n)]+' ...</div><div id="out"></div><script>('+RUNNER.toString()+')('+[arg(ext(n)),arg(n),arg(files),arg(CDN)].join(",")+')<\/script></body></html>';
+}
+function renderFiles(){
+ const bar=$("files");bar.innerHTML="";
+ Object.keys(files).sort((a,b)=>(b===MAIN)-(a===MAIN)||a.localeCompare(b)).forEach(n=>{
+  const b=document.createElement("button");b.type="button";b.textContent=n;b.className=n===curFile?"on":"";
+  b.onclick=()=>showFile(n);bar.append(b);
+ });
+ const add=document.createElement("button");add.type="button";add.textContent="+ ملف";add.onclick=addFile;bar.append(add);
+ $("edFile").textContent=curFile;
+ $("fRen").classList.toggle("hide",curFile===MAIN);$("fDel").classList.toggle("hide",curFile===MAIN);
+}
+function showFile(n){
+ curFile=n;CODE.value=files[n];CODE.scrollTop=0;CODE.scrollLeft=0;$("gutIn").style.transform="";
+ updateGutter.n=0;updateGutter();updateEdInfo();renderFiles();
+}
+function markDirty(){dirty=true;setChip();if(innerWidth>=900)updateLive()}
+async function askFile(title,val){
+ const n=await askName(title,val);if(!n)return null;
+ if(!/^[\w\u0600-\u06FF\- ]+\.(html|css|js|json|txt|py|lua|sql|ts)$/i.test(n)){toast("اكتب اسماً مثل main.py أو style.css","error");return null}
+ if(n!==val&&Object.keys(files).some(k=>k.toLowerCase()===n.toLowerCase())){toast("يوجد ملف بهذا الاسم.","error");return null}
+ return n;
+}
+async function addFile(){
+ const n=await askFile("ملف جديد (main.py, app.lua, data.sql, app.ts)","");if(!n)return;
+ files[n]="";showFile(n);markDirty();CODE.focus();
+ if(/\.css$/i.test(n))toast('اربطه داخل index.html: <link rel="stylesheet" href="'+n+'">');
+ else if(/\.js$/i.test(n))toast('اربطه داخل index.html: <script src="'+n+'"><\/script>');
+}
+async function renameFile(){
+ const old=curFile;if(old===MAIN)return;
+ const n=await askFile("إعادة تسمية الملف",old);if(!n||n===old)return;
+ files[n]=files[old];delete files[old];showFile(n);markDirty();
+}
+async function removeFile(){
+ const n=curFile;if(n===MAIN)return;
+ if(!await confirmDialog({title:"حذف الملف",text:"سيتم حذف «"+n+"» من المشروع.",ok:"حذف",danger:true}))return;
+ delete files[n];showFile(MAIN);markDirty();
+}
 function setEdMode(m){
  $("edWrap").dataset.mode=m;
  document.querySelectorAll("#edTabs .tab").forEach(t=>t.classList.toggle("selected",t.dataset.m===m));
@@ -1830,12 +1941,14 @@ function setEdMode(m){
 }
 function openEditorState(name,html){
  $("editorTitle").textContent=name;
- CODE.value=html;dirty=false;updateGutter.n=0;updateGutter();updateEdInfo();setChip();
- $("gutIn").style.transform="";
+ files=Object.assign({},currentProject&&currentProject.files);if(!has(files,MAIN))files[MAIN]=html;
+ entry=currentProject&&has(files,currentProject.entry)?currentProject.entry:MAIN;
+ dirty=false;showFile(entry);setChip();
  setEdMode("code");page("editor");
  if(innerWidth>=900)updateLive();
 }
 CODE.addEventListener("input",()=>{
+ files[curFile]=CODE.value;
  if(!dirty){dirty=true;setChip()}
  updateGutter();updateEdInfo();
  clearTimeout(liveT);liveT=setTimeout(()=>{if(innerWidth>=900)updateLive()},450);
@@ -1868,17 +1981,18 @@ function openEditor(id){
 }
 async function saveProject(){
  if(!currentProject||!user)return;
- const html=CODE.value;
- if(!html.trim()){toast("اكتب كود HTML أولاً.","error");return}
+ const html=output();
+ if(!(files[entry]||"").trim()){toast("اكتب كود HTML أولاً.","error");return}
  const btn=$("saveBtn");btn.classList.add("loading");btn.disabled=true;
  try{
   if(!currentId){
-   const data={name:currentProject.name,html:html,ownerId:user.uid,ownerEmail:user.email,published:false,createdAt:Date.now(),updatedAt:Date.now()};
+   const data={name:currentProject.name,html:html,entry:entry,files:Object.assign({},files),ownerId:user.uid,ownerEmail:user.email,published:false,createdAt:Date.now(),updatedAt:Date.now()};
    const ref=await db.collection("projects").add(data);
    currentId=ref.id;currentProject={...data,id:ref.id};dirty=false;setChip();
    toast("تم حفظ المشروع بنجاح","success");goHome();
   }else{
-   await db.collection("projects").doc(currentId).update({html:html,updatedAt:Date.now()});
+   await db.collection("projects").doc(currentId).update({html:html,entry:entry,files:Object.assign({},files),updatedAt:Date.now()});
+   currentProject.files=Object.assign({},files);currentProject.entry=entry;
    dirty=false;setChip();toast("تم حفظ التعديلات","success");
   }
  }catch(e){console.error(e);toast("تعذر الحفظ: "+e.message,"error")}
@@ -1888,7 +2002,7 @@ function openPreview(id){
  const p=projects.find(x=>x.id===id);if(!p)return;
  currentId=id;currentProject={...p};openPlayer(p.html||"");
 }
-function runProject(){if(currentProject)openPlayer(CODE.value)}
+function runProject(){if(currentProject)openPlayer(output())}
 async function deleteProject(id){
  const p=projects.find(x=>x.id===id);if(!p)return;
  if(!isAdmin&&p.ownerId!==user.uid){toast("لا تملك هذا المشروع.","error");return}
@@ -1926,7 +2040,7 @@ async function renameProject(id){
 async function duplicateProject(id){
  const p=projects.find(x=>x.id===id);if(!p)return;
  try{
-  await db.collection("projects").add({name:(p.name||"مشروع")+" (نسخة)",html:p.html||"",ownerId:user.uid,ownerEmail:user.email,published:false,createdAt:Date.now(),updatedAt:Date.now()});
+  await db.collection("projects").add({name:(p.name||"مشروع")+" (نسخة)",html:p.html||"",files:p.files||{},entry:p.entry||MAIN,ownerId:user.uid,ownerEmail:user.email,published:false,createdAt:Date.now(),updatedAt:Date.now()});
   toast("تم نسخ المشروع","success");
  }catch(e){console.error(e);toast("تعذر النسخ: "+e.message,"error")}
 }
@@ -1957,7 +2071,7 @@ function toggleFs(){
 ["pointerenter","touchstart"].forEach(ev=>$("playerBar").addEventListener(ev,idleBar,{passive:true}));
 
 /* ============ النشر ============ */
-function publicUrl(id){return location.origin+location.pathname+"?public="+encodeURIComponent(id)}
+function publicUrl(id){return "https://hassan567n.github.io/Hassan.store/?public="+encodeURIComponent(id)}
 async function copyPublicLink(id){
  const url=publicUrl(id);
  try{await navigator.clipboard.writeText(url);toast("تم نسخ رابط المشروع","success")}
@@ -2119,7 +2233,7 @@ async function sendVerify(){
 function refreshViews(){if($("account").classList.contains("active"))renderAccount()}
 
 /* ============ نظام النشر: المعرض (داخل التطبيق وخارجه) ============ */
-function galleryUrl(){return location.origin+location.pathname+"?explore=1"}
+function galleryUrl(){return "https://hassan567n.github.io/Hassan.store/?explore=1"}
 function embedCode(id){return '<iframe src="'+publicUrl(id)+'&embed=1" width="100%" height="600" style="border:0" loading="lazy" allowfullscreen></iframe>'}
 async function copyText(t,msg){
  try{await navigator.clipboard.writeText(t);toast(msg||"تم النسخ","success")}
